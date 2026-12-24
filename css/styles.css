@@ -1,0 +1,1569 @@
+/* ==========================================================================
+   松山機場飛機起降追蹤器（TSA / RCSS Spotter）
+   設計語彙：航空場面助航儀表 & 戶外烈日高對比日光雙模式（RWD + 無障礙高清晰度）
+   ========================================================================== */
+
+:root,
+[data-theme="night"] {
+  color-scheme: dark;
+  --bg-tarmac: #0d131a;
+  --bg-panel: #141d27;
+  --bg-elevated: #1b2735;
+  --bg-row-hover: #1f2e3f;
+  --border-line: #29384a;
+  --border-strong: #3a4f66;
+
+  --ink-primary: #ecf2f8;
+  --ink-secondary: #b5c4d4;
+  --ink-muted: #7f93a8;
+
+  /* 進場降落：跑道入口綠青色 (Threshold Teal) */
+  --arr-main: #2dd4bf;
+  --arr-soft: rgba(45, 212, 191, 0.13);
+  --arr-border: rgba(45, 212, 191, 0.42);
+
+  /* 起飛離場：滑行道琥珀黃 (Taxiway Amber) */
+  --dep-main: #f59e0b;
+  --dep-soft: rgba(245, 158, 11, 0.14);
+  --dep-border: rgba(245, 158, 11, 0.45);
+
+  /* 取消航班 */
+  --alert-main: #fb7185;
+
+  /* SVG 跑道專用色 */
+  --svg-ground: #101821;
+  --svg-grid: #1c2938;
+  --svg-asphalt: #1e2936;
+  --svg-rwy-stroke: #49617b;
+  --svg-markings: #dce7f2;
+  --svg-river: #163047;
+
+  --font-sans: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* 戶外烈日高對比日光模式（專為濱江街 180 巷白天大太陽下手機閱讀最佳化） */
+[data-theme="daylight"] {
+  color-scheme: light;
+  --bg-tarmac: #eef2f6;
+  --bg-panel: #ffffff;
+  --bg-elevated: #f5f8fb;
+  --bg-row-hover: #eaf0f7;
+  --border-line: #cbd5e1;
+  --border-strong: #94a3b8;
+
+  --ink-primary: #0b1320;
+  --ink-secondary: #28374a;
+  --ink-muted: #52657a;
+
+  --arr-main: #0f766e;
+  --arr-soft: rgba(15, 118, 110, 0.11);
+  --arr-border: rgba(15, 118, 110, 0.45);
+
+  --dep-main: #b45309;
+  --dep-soft: rgba(180, 83, 9, 0.11);
+  --dep-border: rgba(180, 83, 9, 0.45);
+
+  --alert-main: #be123c;
+
+  --svg-ground: #e3ebf3;
+  --svg-grid: #cfdbe7;
+  --svg-asphalt: #263342;
+  --svg-rwy-stroke: #0f172a;
+  --svg-markings: #f8fafc;
+  --svg-river: #bae6fd;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* 元件自訂的 display 不得蓋過 hidden 屬性 */
+[hidden] {
+  display: none !important;
+}
+
+section[id] {
+  scroll-margin-top: 84px;
+}
+
+button,
+a,
+input {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+a {
+  color: var(--arr-main);
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-tarmac);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.55;
+  min-height: 100vh;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  background: var(--arr-main);
+  color: #091119;
+  padding: 8px 14px;
+  font-weight: 700;
+  z-index: 1000;
+}
+
+.skip-link:focus {
+  left: 12px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--arr-main);
+  outline-offset: 2px;
+}
+
+.container {
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+}
+
+/* ==========================================================================
+   頂部導覽與即時時鐘列
+   ========================================================================== */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  padding-top: env(safe-area-inset-top);
+  background-color: var(--bg-panel);
+  border-bottom: 1px solid var(--border-line);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 10px;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.airport-code {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+  padding: 6px 10px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--arr-main);
+  white-space: nowrap;
+}
+
+.brand-text h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.brand-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.topbar-status {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.clock-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.clock-label {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.clock-time {
+  font-family: var(--font-mono);
+  font-size: 1.12rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-tool,
+.btn-install,
+.btn-refresh {
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 7px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid var(--border-line);
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.btn-tool:hover,
+.btn-refresh:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-row-hover);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.btn-install {
+  background-color: var(--arr-main);
+  border-color: var(--arr-main);
+  color: #071318;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   主要內容版面與離線橫幅
+   ========================================================================== */
+.main-content {
+  padding-block: 20px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.offline-banner {
+  padding: 10px 14px;
+  background-color: var(--dep-soft);
+  border: 1px solid var(--dep-border);
+  border-radius: 4px;
+  font-size: 0.9rem;
+  color: var(--ink-primary);
+}
+
+/* ==========================================================================
+   第一區：10 / 28 跑道即時狀態與 SVG 動態剖面圖
+   ========================================================================== */
+.runway-stage {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-line);
+  border-radius: 6px;
+  padding: 20px;
+}
+
+.stage-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.rwy-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background-color: var(--arr-main);
+  box-shadow: 0 0 0 3px var(--arr-soft);
+}
+
+.live-dot.is-manual {
+  background-color: var(--dep-main);
+  box-shadow: 0 0 0 3px var(--dep-soft);
+}
+
+.rwy-status-tag {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.active-rwy-title h2 {
+  margin: 0 0 6px 0;
+  font-size: clamp(1.4rem, 2.6vw, 1.95rem);
+  line-height: 1.2;
+}
+
+.rwy-number-highlight {
+  font-family: var(--font-mono);
+  padding: 2px 10px;
+  border-radius: 4px;
+  background-color: var(--arr-soft);
+  border: 1px solid var(--arr-border);
+  color: var(--arr-main);
+}
+
+.rwy-reason {
+  margin: 0;
+  font-size: 0.94rem;
+  color: var(--ink-secondary);
+  max-width: 62ch;
+}
+
+.stage-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.metar-strip {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 1px;
+  background-color: var(--border-line);
+  border: 1px solid var(--border-line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.metar-cell {
+  background-color: var(--bg-elevated);
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.metar-key {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.metar-val {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rwy-selector {
+  display: inline-flex;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  border-radius: 4px;
+  padding: 3px;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.rwy-mode-btn {
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 6px 11px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.rwy-mode-btn.is-active {
+  background-color: var(--ink-primary);
+  color: var(--bg-panel);
+}
+
+/* SVG 跑道剖面圖 */
+.runway-diagram-wrap {
+  border: 1px solid var(--border-line);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 16px;
+  background-color: var(--svg-ground);
+}
+
+.runway-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* 桌面用完整圖，手機改用重新排版的精簡圖 */
+.runway-svg-compact {
+  display: none;
+}
+
+/* 只顯示目前跑道的起降航線 */
+.runway-stage[data-rwy="10"] .flow-28,
+.runway-stage[data-rwy="28"] .flow-10 {
+  display: none;
+}
+
+.svg-bg {
+  fill: var(--svg-ground);
+}
+
+.svg-grid line {
+  stroke: var(--svg-grid);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.svg-compass-label {
+  fill: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.svg-landmark-south {
+  fill: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.svg-river {
+  stroke: var(--svg-river);
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+
+.svg-river-label {
+  fill: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+
+.svg-rwy-asphalt {
+  fill: var(--svg-asphalt);
+}
+
+.svg-rwy-border {
+  stroke: var(--svg-rwy-stroke);
+  stroke-width: 2;
+}
+
+.svg-threshold rect {
+  fill: var(--svg-markings);
+}
+
+.svg-rwy-num {
+  fill: var(--svg-markings);
+  font-family: var(--font-mono);
+  font-size: 23px;
+  font-weight: 700;
+}
+
+.svg-centerline {
+  stroke: var(--svg-markings);
+  stroke-width: 2.5;
+  stroke-dasharray: 18 14;
+  opacity: 0.85;
+}
+
+.svg-alley-zone {
+  fill: rgba(45, 212, 191, 0.14);
+  stroke: var(--arr-main);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.svg-east-zone {
+  fill: rgba(245, 158, 11, 0.12);
+  stroke: var(--dep-main);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.svg-pin-text {
+  fill: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.svg-wind-dial {
+  fill: var(--bg-panel);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.svg-wind-vec {
+  stroke: var(--arr-main);
+  stroke-width: 2.5;
+}
+
+.svg-wind-head {
+  fill: var(--arr-main);
+}
+
+.svg-wind-caption {
+  fill: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.svg-path-arr {
+  stroke: #2dd4bf;
+  stroke-width: 3.5;
+  stroke-dasharray: 10 6;
+  animation: flowDash 1.4s linear infinite;
+}
+
+.svg-arrow-arr,
+.svg-plane-arr,
+.svg-tag-arr {
+  fill: #2dd4bf;
+}
+
+.svg-path-dep {
+  stroke: #f59e0b;
+  stroke-width: 3.5;
+  stroke-dasharray: 10 6;
+  animation: flowDash 1.4s linear infinite;
+}
+
+.svg-arrow-dep,
+.svg-plane-dep,
+.svg-tag-dep {
+  fill: #f59e0b;
+}
+
+.svg-tag-text-dark {
+  fill: #08121a;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+/* 降落與起飛雙欄詳解卡片 */
+.direction-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.dir-box {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  border-radius: 5px;
+  padding: 16px;
+}
+
+.dir-box-arr {
+  border-left: 4px solid var(--arr-main);
+}
+
+.dir-box-dep {
+  border-left: 4px solid var(--dep-main);
+}
+
+.dir-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.badge-type {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.badge-arr {
+  background-color: var(--arr-soft);
+  border: 1px solid var(--arr-border);
+  color: var(--arr-main);
+}
+
+.badge-dep {
+  background-color: var(--dep-soft);
+  border: 1px solid var(--dep-border);
+  color: var(--dep-main);
+}
+
+.dir-compass {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  color: var(--ink-primary);
+}
+
+.dir-title {
+  margin: 0 0 10px 0;
+  font-size: 1.15rem;
+}
+
+.dir-meta {
+  margin: 0 0 10px 0;
+  display: grid;
+  gap: 6px;
+}
+
+.dir-meta div {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.dir-meta dt {
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.dir-meta dd {
+  margin: 0;
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.dir-tip {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-line);
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+/* ==========================================================================
+   第二區：下一班降落 & 下一班起飛即時倒數面板
+   ========================================================================== */
+.countdown-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.next-card {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-line);
+  border-radius: 6px;
+  padding: 16px 18px;
+}
+
+.next-arr {
+  border-top: 3px solid var(--arr-main);
+}
+
+.next-dep {
+  border-top: 3px solid var(--dep-main);
+}
+
+.next-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.next-label {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.next-countdown {
+  font-family: var(--font-mono);
+  font-size: 1.55rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.next-arr .next-countdown {
+  color: var(--arr-main);
+}
+
+.next-dep .next-countdown {
+  color: var(--dep-main);
+}
+
+.next-flight-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.next-flight-id {
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.next-flight-time {
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.next-flight-sub {
+  font-size: 0.92rem;
+  color: var(--ink-secondary);
+  margin-bottom: 8px;
+}
+
+.next-flight-dir {
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+}
+
+.next-empty {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+}
+
+/* ==========================================================================
+   第三區：外部即時雷達地圖連結
+   ========================================================================== */
+.radar-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-line);
+  border-radius: 6px;
+  padding: 16px 20px;
+}
+
+.radar-strip h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.radar-note {
+  margin: 2px 0 0;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+}
+
+.radar-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.radar-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.radar-links a:hover {
+  background-color: var(--bg-row-hover);
+}
+
+/* ==========================================================================
+   第四區：航班起降時刻與方向表 (FIDS)
+   ========================================================================== */
+.schedule-section {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-line);
+  border-radius: 6px;
+  padding: 20px;
+}
+
+.schedule-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.schedule-header h2 {
+  margin: 0 0 4px 0;
+  font-size: 1.3rem;
+}
+
+.schedule-sub {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+.schedule-stats {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  flex-wrap: wrap;
+}
+
+.schedule-stats strong {
+  font-family: var(--font-mono);
+  color: var(--ink-primary);
+}
+
+.filter-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-line);
+  margin-bottom: 12px;
+}
+
+.filter-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.filter-tab {
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 7px 13px;
+  border-radius: 4px;
+  border: 1px solid var(--border-line);
+  background-color: var(--bg-elevated);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.filter-tab.is-active {
+  background-color: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--bg-panel);
+}
+
+.filter-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toggle-past {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.search-input {
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  padding: 7px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--border-line);
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  min-width: 220px;
+}
+
+/* FIDS 列表結構 */
+.fids-thead {
+  display: grid;
+  grid-template-columns: 96px 68px 190px 150px 130px 1fr;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.fids-row {
+  display: grid;
+  grid-template-columns: 96px 68px 190px 150px 130px 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border-bottom: 1px solid var(--border-line);
+}
+
+.fids-row:hover {
+  background-color: var(--bg-row-hover);
+}
+
+.fids-row.is-past {
+  color: var(--ink-muted);
+}
+
+.fids-row.is-past :is(.flight-airline, .badge-type) {
+  color: inherit;
+}
+
+.fids-row.is-past .badge-type {
+  background: none;
+  border-color: var(--border-line);
+}
+
+.fids-row.is-cancelled .time-main {
+  text-decoration: line-through;
+}
+
+.time-rel.is-cancelled {
+  color: var(--alert-main);
+  font-weight: 700;
+}
+
+.time-sched,
+.flight-share {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.fids-row.is-imminent {
+  background-color: var(--arr-soft);
+}
+
+.fids-row.is-imminent-dep {
+  background-color: var(--dep-soft);
+}
+
+.cell-time {
+  display: flex;
+  flex-direction: column;
+}
+
+.time-main {
+  font-family: var(--font-mono);
+  font-size: 1.08rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-rel {
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-rel.is-soon {
+  color: var(--arr-main);
+  font-weight: 700;
+}
+
+.time-rel.is-soon-dep {
+  color: var(--dep-main);
+  font-weight: 700;
+}
+
+.cell-flight {
+  display: flex;
+  flex-direction: column;
+}
+
+.flight-no {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+
+.flight-airline {
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.cell-route {
+  font-weight: 600;
+  font-size: 0.93rem;
+}
+
+.cell-direction {
+  font-size: 0.88rem;
+  color: var(--ink-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dir-primary-line {
+  font-weight: 700;
+}
+
+.dir-sub-line {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.fids-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   第五區：四大賞機拍機位置指南
+   ========================================================================== */
+.spots-section {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-line);
+  border-radius: 6px;
+  padding: 20px;
+}
+
+.spots-header h2 {
+  margin: 0 0 4px 0;
+  font-size: 1.25rem;
+}
+
+.spots-sub {
+  margin: 0 0 16px 0;
+  font-size: 0.9rem;
+  color: var(--ink-secondary);
+}
+
+.spots-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.spot-card {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  border-radius: 5px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.spot-card.is-best {
+  border-color: var(--arr-main);
+}
+
+.spot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.spot-top h3 {
+  margin: 0 0 3px 0;
+  font-size: 1.05rem;
+}
+
+.spot-pos {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.spot-badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.spot-badge.best {
+  background-color: var(--arr-main);
+  color: #071318;
+}
+
+.spot-badge.good {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-secondary);
+}
+
+.spot-rating-line {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.spot-tip {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-secondary);
+}
+
+.spot-link {
+  align-self: flex-start;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--arr-main);
+  text-decoration: none;
+}
+
+.spot-link:hover {
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   頁尾與設定對話框
+   ========================================================================== */
+.site-footer {
+  border-top: 1px solid var(--border-line);
+  background-color: var(--bg-panel);
+  padding-block: 20px;
+  font-size: 0.85rem;
+  color: var(--ink-secondary);
+}
+
+.footer-inner p {
+  margin: 0 0 6px 0;
+}
+
+.footer-note {
+  color: var(--ink-muted);
+}
+
+.modal-dialog {
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background-color: var(--bg-panel);
+  color: var(--ink-primary);
+  padding: 0;
+  max-width: 500px;
+  width: calc(100% - 32px);
+}
+
+/* 手機版底部導覽（桌面隱藏） */
+.bottom-nav {
+  display: none;
+}
+
+.modal-dialog::backdrop {
+  background: rgba(5, 10, 15, 0.72);
+}
+
+.modal-form {
+  padding: 20px;
+}
+
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.modal-head h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.btn-close {
+  background: transparent;
+  border: none;
+  color: var(--ink-secondary);
+  font-size: 1.15rem;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.modal-desc {
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  margin: 0 0 10px 0;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.form-field label {
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.form-field input {
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border-line);
+  background-color: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+}
+
+.modal-feedback {
+  font-size: 0.85rem;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background-color: var(--bg-elevated);
+}
+
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.btn-primary,
+.btn-secondary {
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 8px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background-color: var(--arr-main);
+  border: 1px solid var(--arr-main);
+  color: #071318;
+}
+
+.btn-secondary {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  color: var(--ink-primary);
+}
+
+.ios-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 10px;
+  font-size: 0.92rem;
+}
+
+/* ==========================================================================
+   RWD 響應式斷點
+   980px 以下：平板，時刻表轉為卡片
+   720px 以下：手機，單欄排版＋底部導覽＋精簡跑道圖
+   400px 以下：小型手機
+   ========================================================================== */
+@media (max-width: 980px) {
+  .stage-controls {
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .fids-thead {
+    display: none;
+  }
+
+  .fids-row {
+    grid-template-columns: 84px 1fr auto;
+    grid-template-areas:
+      "time flight action"
+      "time route status"
+      "dir dir dir";
+    align-items: start;
+    gap: 6px 12px;
+    padding: 14px 10px;
+  }
+
+  .cell-time {
+    grid-area: time;
+  }
+
+  .cell-action {
+    grid-area: action;
+    justify-self: end;
+  }
+
+  .cell-flight {
+    grid-area: flight;
+  }
+
+  .cell-route {
+    grid-area: route;
+  }
+
+  .cell-status {
+    grid-area: status;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .cell-direction {
+    grid-area: dir;
+    flex-flow: row wrap;
+    gap: 0 10px;
+    align-items: baseline;
+  }
+}
+
+@media (max-width: 720px) {
+  body {
+    padding-bottom: calc(56px + env(safe-area-inset-bottom));
+  }
+
+  .main-content {
+    padding-block: 14px 24px;
+    gap: 14px;
+  }
+
+  .direction-cards,
+  .countdown-grid,
+  .spots-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  /* 精簡頂部列：保留標題、時鐘與圖示按鈕 */
+  .topbar-inner {
+    flex-wrap: nowrap;
+    padding-block: 6px;
+    gap: 8px;
+  }
+
+  .airport-code,
+  .clock-label,
+  .btn-tool-text {
+    display: none;
+  }
+
+  .brand {
+    min-width: 0;
+  }
+
+  .brand-text h1 {
+    font-size: 0.98rem;
+  }
+
+  .brand-sub {
+    font-size: 0.75rem;
+  }
+
+  .topbar-status,
+  .topbar-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .clock-time {
+    font-size: 0.95rem;
+  }
+
+  .btn-tool {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    font-size: 1.1rem;
+  }
+
+  .btn-install {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+
+  .runway-stage,
+  .schedule-section,
+  .spots-section,
+  .radar-strip,
+  .next-card {
+    padding: 14px;
+  }
+
+  .metar-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rwy-selector {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .rwy-mode-btn {
+    min-height: 44px;
+    padding-inline: 4px;
+    font-size: 0.9rem;
+  }
+
+  .wide-only,
+  .runway-svg-wide {
+    display: none;
+  }
+
+  .runway-svg-compact {
+    display: block;
+  }
+
+  .runway-svg-compact .svg-rwy-num {
+    font-size: 20px;
+  }
+
+  .schedule-stats {
+    width: 100%;
+  }
+
+  .schedule-stats .btn-refresh {
+    margin-left: auto;
+  }
+
+  /* 篩選鈕單列橫向捲動 */
+  .filter-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .filter-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: -14px;
+    padding-inline: 14px;
+  }
+
+  .filter-tab {
+    flex-shrink: 0;
+  }
+
+  .filter-tab,
+  .btn-refresh,
+  .toggle-past,
+  .search-input,
+  .btn-close,
+  .btn-primary,
+  .btn-secondary,
+  .spot-link,
+  .radar-links a {
+    min-height: 44px;
+  }
+
+  .spot-link {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .btn-close {
+    min-width: 44px;
+  }
+
+  /* 字級至少 16px，避免 iOS 聚焦時自動放大畫面 */
+  .search-input,
+  .form-field input {
+    width: 100%;
+    font-size: 16px;
+  }
+
+  .toggle-past input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .bottom-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    background-color: var(--bg-panel);
+    border-top: 1px solid var(--border-strong);
+  }
+
+  .bottom-nav a {
+    display: grid;
+    place-items: center;
+    min-height: 56px;
+    color: var(--ink-primary);
+    font-size: 0.92rem;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  section[id] {
+    scroll-margin-top: 72px;
+  }
+}
+
+@media (max-width: 400px) {
+  .brand-sub {
+    display: none;
+  }
+
+  .next-countdown {
+    font-size: 1.3rem;
+  }
+
+  .metar-val {
+    font-size: 0.85rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

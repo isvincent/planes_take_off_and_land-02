@@ -1,0 +1,7 @@
+# 作業系統與編輯器暫存檔
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log

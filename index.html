@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" data-theme="night">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>松山機場飛機起降追蹤器｜TSA / RCSS 10・28 跑道方向與時刻</title>
+  <meta name="description" content="臺北松山機場（TSA / RCSS）賞機工具：查看今日航班即時起降時間、依風向推估 10/28 跑道起降方向，以及飛機巷等賞機點指南。">
+  <meta name="theme-color" content="#0D131A" id="metaThemeColor">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:title" content="松山機場看飛機追蹤器">
+  <meta property="og:description" content="松山機場今日航班即時起降時間、10/28 跑道方向推估與賞機點指南。">
+
+  <!-- 在繪製前套用已儲存的主題，避免畫面閃爍 -->
+  <script>
+    try {
+      if (localStorage.getItem('tsa_spotter_theme') === 'daylight') document.documentElement.dataset.theme = 'daylight';
+    } catch (e) { /* 瀏覽器停用儲存空間時使用預設主題 */ }
+  </script>
+
+  <!-- PWA 與 iOS 主畫面支援 -->
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="松山看飛機">
+
+  <!-- 字體以非阻塞方式載入，連線緩慢時先以系統字體顯示 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <noscript><p class="offline-banner">本網站需要啟用 JavaScript 才能顯示航班與跑道資訊。</p></noscript>
+  <a href="#scheduleSection" class="skip-link">跳至航班起降時刻表</a>
+
+  <!-- 頂部機場航管狀態列 -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="airport-code" aria-label="機場代碼">TSA / RCSS</span>
+        <div class="brand-text">
+          <h1>松山機場看飛機追蹤器</h1>
+          <p class="brand-sub" id="currentDateText">載入日期中...</p>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <div class="clock-block" aria-live="off">
+          <span class="clock-label">臺北時間 CST</span>
+          <time class="clock-time" id="liveClock">--:--:--</time>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" class="btn-tool" id="themeToggleBtn" title="切換深色／戶外高對比模式">
+            <span id="themeToggleIcon" aria-hidden="true">☀</span>
+            <span class="btn-tool-text" id="themeToggleLabel">戶外日光</span>
+          </button>
+          <button type="button" class="btn-tool" id="apiConfigBtn" title="設定交通部 TDX 金鑰（選填）">
+            <span aria-hidden="true">⚙</span>
+            <span class="btn-tool-text">資料源</span>
+          </button>
+          <button type="button" class="btn-install" id="installPwaBtn" hidden>
+            安裝 App
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- 離線狀態提示列 -->
+    <div class="offline-banner" id="offlineBanner" hidden role="status">
+      目前離線：航班時刻可能不是最新狀態，仍可切換 10 / 28 跑道查看起降方向。
+    </div>
+
+    <!-- 第一區：10 / 28 跑道即時風向與起降方向動態剖面圖 -->
+    <section class="runway-stage" id="runwaySection" data-rwy="10" aria-labelledby="runwayHeading">
+      <div class="stage-header">
+        <div class="active-rwy-title">
+          <div class="rwy-pill-group">
+            <span class="live-dot" id="weatherLiveDot" aria-hidden="true"></span>
+            <span class="rwy-status-tag" id="runwayModeTag">即時風向判讀</span>
+          </div>
+          <h2 id="runwayHeading">
+            <span id="runwayVerb">推估使用</span> <span class="rwy-number-highlight" id="activeRunwayBadge">RWY 10</span> 跑道起降
+          </h2>
+          <p class="rwy-reason" id="runwayReasonText">正在讀取松山機場地面風向…</p>
+        </div>
+
+        <!-- 氣象數據與手動跑道預覽切換 -->
+        <div class="stage-controls">
+          <div class="metar-strip" id="weatherSummaryStrip" aria-label="松山機場地面氣象">
+            <div class="metar-cell">
+              <span class="metar-key">地面風向</span>
+              <strong class="metar-val" id="windDirVal">---°</strong>
+            </div>
+            <div class="metar-cell">
+              <span class="metar-key">風速 / 陣風</span>
+              <strong class="metar-val" id="windSpeedVal">-- kt</strong>
+            </div>
+            <div class="metar-cell">
+              <span class="metar-key">跑道風分量</span>
+              <strong class="metar-val" id="windCompVal">計算中</strong>
+            </div>
+            <div class="metar-cell">
+              <span class="metar-key">天氣 / 氣溫</span>
+              <strong class="metar-val" id="tempWeatherVal">--°C</strong>
+            </div>
+          </div>
+
+          <div class="rwy-selector" role="group" aria-label="跑道方向模式切換">
+            <button type="button" class="rwy-mode-btn is-active" data-rwy-mode="auto" aria-pressed="true">依風向</button>
+            <button type="button" class="rwy-mode-btn" data-rwy-mode="10" aria-pressed="false">10 跑道<span class="wide-only">（東風）</span></button>
+            <button type="button" class="rwy-mode-btn" data-rwy-mode="28" aria-pressed="false">28 跑道<span class="wide-only">（西風）</span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 松山機場 10/28 跑道與地理地標 SVG 視覺化 -->
+      <div class="runway-diagram-wrap">
+        <svg class="runway-svg runway-svg-wide" viewBox="0 0 960 250" role="img" aria-labelledby="svgTitle svgDesc">
+          <title id="svgTitle">臺北松山機場 10/28 跑道起飛與降落方向平面剖面圖</title>
+          <desc id="svgDesc">西側為濱江街 180 巷飛機巷與 10 跑道頭，東側為撫遠街、民權大橋與 28 跑道頭，動態標示降落進場與起飛爬升軌跡。</desc>
+
+          <!-- 背景方位格線與指北標示 -->
+          <rect x="0" y="0" width="960" height="250" class="svg-bg"/>
+          <g class="svg-grid">
+            <line x1="160" y1="16" x2="160" y2="234"/>
+            <line x1="480" y1="16" x2="480" y2="234"/>
+            <line x1="800" y1="16" x2="800" y2="234"/>
+          </g>
+
+          <!-- 地理方位地標文字 -->
+          <text x="24" y="32" class="svg-compass-label">◀ 西側 WEST（三重・圓山・濱江街 180 巷「飛機巷」）</text>
+          <text x="936" y="32" text-anchor="end" class="svg-compass-label">東側 EAST（撫遠街・民權大橋・內湖汐止） ▶</text>
+          <text x="480" y="236" text-anchor="middle" class="svg-landmark-south">▲ 南側：松山機場航廈・第二航廈 3F 觀景台（面向跑道向北看）</text>
+
+          <!-- 基隆河岸示意曲線（北側） -->
+          <path d="M 0,54 Q 260,44 500,56 T 960,48" fill="none" class="svg-river"/>
+          <text x="480" y="78" text-anchor="middle" class="svg-river-label">北側：基隆河與劍潭山老地方觀機平台</text>
+
+          <!-- 飛機巷地標高亮區（西端 10 跑道頭外側） -->
+          <g class="svg-spot-pin">
+            <rect x="92" y="88" width="54" height="74" rx="4" class="svg-alley-zone"/>
+            <text x="119" y="78" text-anchor="middle" class="svg-pin-text">飛機巷</text>
+          </g>
+
+          <!-- 跑道主體 (長 2,605m) -->
+          <rect x="160" y="94" width="640" height="62" rx="4" class="svg-rwy-asphalt"/>
+          <rect x="160" y="94" width="640" height="62" rx="4" class="svg-rwy-border" fill="none"/>
+
+          <!-- 10 跑道頭斑馬線與號碼 -->
+          <g class="svg-threshold">
+            <rect x="170" y="101" width="22" height="5"/>
+            <rect x="170" y="110" width="22" height="5"/>
+            <rect x="170" y="122" width="22" height="6"/>
+            <rect x="170" y="135" width="22" height="5"/>
+            <rect x="170" y="144" width="22" height="5"/>
+          </g>
+          <text x="218" y="133" text-anchor="middle" class="svg-rwy-num">10</text>
+
+          <!-- 28 跑道頭斑馬線與號碼 -->
+          <g class="svg-threshold">
+            <rect x="768" y="101" width="22" height="5"/>
+            <rect x="768" y="110" width="22" height="5"/>
+            <rect x="768" y="122" width="22" height="6"/>
+            <rect x="768" y="135" width="22" height="5"/>
+            <rect x="768" y="144" width="22" height="5"/>
+          </g>
+          <text x="742" y="133" text-anchor="middle" class="svg-rwy-num">28</text>
+
+          <!-- 跑道中心線 -->
+          <line x1="250" y1="125" x2="710" y2="125" class="svg-centerline"/>
+
+          <!-- 撫遠街東側標記 -->
+          <g class="svg-spot-pin">
+            <rect x="814" y="88" width="54" height="74" rx="4" class="svg-east-zone"/>
+            <text x="841" y="78" text-anchor="middle" class="svg-pin-text">撫遠街側</text>
+          </g>
+
+          <!-- 風向箭頭指示器（動態旋轉顯示風吹向何方） -->
+          <g transform="translate(480, 192)">
+            <circle cx="0" cy="0" r="18" class="svg-wind-dial"/>
+            <g class="js-wind-arrow" transform="rotate(280)">
+              <line x1="0" y1="-12" x2="0" y2="10" class="svg-wind-vec"/>
+              <polygon points="0,-14 -5,-5 5,-5" class="svg-wind-head"/>
+            </g>
+            <text x="26" y="5" class="svg-wind-caption" id="svgWindCaption">風向載入中</text>
+          </g>
+
+          <!-- ================= RWY 10 模式軌跡（由西向東降落 & 由西向東起飛） ================= -->
+          <g class="flow-10">
+            <!-- 降落進場軌跡（西側進場 -> 10 跑道頭觸地） -->
+            <path d="M 18,108 L 285,108" class="svg-path-arr" fill="none"/>
+            <polygon points="295,108 281,102 281,114" class="svg-arrow-arr"/>
+            <rect x="24" y="170" width="150" height="20" rx="3" class="svg-tag-arr"/>
+            <text x="99" y="184" text-anchor="middle" class="svg-tag-text-dark">降落進場：由西向東 (100°)</text>
+            <!-- 降落飛機圖示（正飛越飛機巷） -->
+            <g transform="translate(132, 108) scale(0.9)">
+              <path d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-arr"/>
+            </g>
+
+            <!-- 起飛爬升軌跡（中東段離地 -> 向東側內湖爬升） -->
+            <path d="M 420,142 L 770,142 Q 845,142 925,112" class="svg-path-dep" fill="none"/>
+            <polygon points="935,108 920,107 924,119" class="svg-arrow-dep"/>
+            <rect x="550" y="162" width="168" height="20" rx="3" class="svg-tag-dep"/>
+            <text x="634" y="176" text-anchor="middle" class="svg-tag-text-dark">起飛離場：由西向東拉升</text>
+            <!-- 起飛飛機圖示 -->
+            <g transform="translate(855, 128) rotate(-16) scale(0.9)">
+              <path d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-dep"/>
+            </g>
+          </g>
+
+          <!-- ================= RWY 28 模式軌跡（由東向西降落 & 由東向西起飛） ================= -->
+          <g class="flow-28">
+            <!-- 降落進場軌跡（東側內湖進場 -> 28 跑道頭觸地） -->
+            <path d="M 942,108 L 675,108" class="svg-path-arr" fill="none"/>
+            <polygon points="665,108 679,102 679,114" class="svg-arrow-arr"/>
+            <rect x="782" y="170" width="154" height="20" rx="3" class="svg-tag-arr"/>
+            <text x="859" y="184" text-anchor="middle" class="svg-tag-text-dark">降落進場：由東向西 (280°)</text>
+            <!-- 降落飛機圖示（朝西） -->
+            <g transform="translate(828, 108) rotate(180) scale(0.9)">
+              <path d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-arr"/>
+            </g>
+
+            <!-- 起飛爬升軌跡（由東向西加速 -> 於飛機巷上方拉升） -->
+            <path d="M 540,142 L 190,142 Q 115,142 35,112" class="svg-path-dep" fill="none"/>
+            <polygon points="25,108 40,107 36,119" class="svg-arrow-dep"/>
+            <rect x="242" y="162" width="174" height="20" rx="3" class="svg-tag-dep"/>
+            <text x="329" y="176" text-anchor="middle" class="svg-tag-text-dark">起飛離場：由東向西拉升</text>
+            <!-- 起飛飛機圖示（朝西仰角爬升） -->
+            <g transform="translate(105, 128) rotate(196) scale(0.9)">
+              <path d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-dep"/>
+            </g>
+          </g>
+        </svg>
+
+        <!-- 手機版跑道圖：重新排版，確保小螢幕文字清晰 -->
+        <svg class="runway-svg runway-svg-compact" viewBox="0 0 360 214" role="img" aria-label="松山機場 10/28 跑道起降方向示意圖：左側為西，右側為東">
+          <rect width="360" height="214" class="svg-bg"/>
+          <text x="12" y="22" class="svg-compass-label">◀ 西・圓山</text>
+          <text x="348" y="22" text-anchor="end" class="svg-compass-label">東・內湖 ▶</text>
+          <rect x="22" y="58" width="40" height="70" rx="4" class="svg-alley-zone"/>
+          <text x="42" y="50" text-anchor="middle" class="svg-pin-text">飛機巷</text>
+          <rect x="298" y="58" width="40" height="70" rx="4" class="svg-east-zone"/>
+          <text x="318" y="50" text-anchor="middle" class="svg-pin-text">撫遠街</text>
+          <rect x="70" y="62" width="220" height="62" rx="4" class="svg-rwy-asphalt"/>
+          <rect x="70" y="62" width="220" height="62" rx="4" class="svg-rwy-border" fill="none"/>
+          <text x="92" y="101" text-anchor="middle" class="svg-rwy-num">10</text>
+          <text x="268" y="101" text-anchor="middle" class="svg-rwy-num">28</text>
+          <line x1="116" y1="93" x2="244" y2="93" class="svg-centerline"/>
+
+          <g class="flow-10">
+            <path d="M 8,76 L 146,76" class="svg-path-arr" fill="none"/>
+            <polygon points="156,76 144,70 144,82" class="svg-arrow-arr"/>
+            <path transform="translate(42,76) scale(0.8)" d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-arr"/>
+            <path d="M 150,111 L 290,111 Q 318,110 342,94" class="svg-path-dep" fill="none"/>
+            <polygon points="352,87 338,89 345,100" class="svg-arrow-dep"/>
+            <path transform="translate(316,106) rotate(-18) scale(0.8)" d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-dep"/>
+          </g>
+          <g class="flow-28">
+            <path d="M 352,76 L 214,76" class="svg-path-arr" fill="none"/>
+            <polygon points="204,76 216,70 216,82" class="svg-arrow-arr"/>
+            <path transform="translate(318,76) rotate(180) scale(0.8)" d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-arr"/>
+            <path d="M 210,111 L 70,111 Q 42,110 18,94" class="svg-path-dep" fill="none"/>
+            <polygon points="8,87 22,89 15,100" class="svg-arrow-dep"/>
+            <path transform="translate(44,106) rotate(198) scale(0.8)" d="M18,0 L8,-4 L-2,-4 L-10,-15 L-14,-15 L-9,-4 L-17,-4 L-21,-9 L-24,-9 L-22,0 L-24,9 L-21,9 L-17,4 L-9,4 L-14,15 L-10,15 L-2,4 L8,4 Z" class="svg-plane-dep"/>
+          </g>
+
+          <line x1="70" y1="150" x2="94" y2="150" class="svg-path-arr"/>
+          <text x="100" y="154" class="svg-pin-text">降落進場</text>
+          <line x1="196" y1="150" x2="220" y2="150" class="svg-path-dep"/>
+          <text x="226" y="154" class="svg-pin-text">起飛離場</text>
+
+          <g transform="translate(26, 188)">
+            <circle r="16" class="svg-wind-dial"/>
+            <g class="js-wind-arrow" transform="rotate(280)">
+              <line x1="0" y1="-11" x2="0" y2="10" class="svg-wind-vec"/>
+              <polygon points="0,-13 -5,-4 5,-4" class="svg-wind-head"/>
+            </g>
+            <text x="26" y="5" class="svg-wind-caption" id="svgWindCaptionCompact">風向載入中</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- 降落與起飛方向雙欄明確指引 -->
+      <div class="direction-cards">
+        <article class="dir-box dir-box-arr">
+          <div class="dir-box-head">
+            <span class="badge-type badge-arr">降落 ARRIVAL</span>
+            <strong class="dir-compass" id="arrCompassText">西 → 東 (100°)</strong>
+          </div>
+          <h3 class="dir-title" id="arrDirectionTitle">由西向東降落（10 跑道）</h3>
+          <dl class="dir-meta">
+            <div>
+              <dt>進場來向</dt>
+              <dd id="arrApproachFrom">三重 / 圓山 / 濱江街 180 巷（西側）進場</dd>
+            </div>
+            <div>
+              <dt>觸地位置</dt>
+              <dd id="arrTouchdown">10 跑道頭（緊鄰濱江街 180 巷飛機巷）</dd>
+            </div>
+          </dl>
+          <p class="dir-tip" id="arrHighlight">飛機從圓山方向對準跑道，以極低高度掠過「濱江街 180 巷飛機巷」正上方觸地降落！</p>
+        </article>
+
+        <article class="dir-box dir-box-dep">
+          <div class="dir-box-head">
+            <span class="badge-type badge-dep">起飛 DEPARTURE</span>
+            <strong class="dir-compass" id="depCompassText">西 → 東 (100°)</strong>
+          </div>
+          <h3 class="dir-title" id="depDirectionTitle">由西向東起飛（10 跑道）</h3>
+          <dl class="dir-meta">
+            <div>
+              <dt>起跑位置</dt>
+              <dd id="depRollFrom">於濱江街西側 10 跑道頭對正加速</dd>
+            </div>
+            <div>
+              <dt>拉升方向</dt>
+              <dd id="depClimbTo">朝內湖 / 汐止 / 基隆河東側拉升爬升</dd>
+            </div>
+          </dl>
+          <p class="dir-tip" id="depHighlight">航機滑行至西端飛機巷側等待，鬆煞車全力加速向東側撫遠街與內湖方向拉升。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- 第二區：下一班降落 & 下一班起飛即時倒數計時器 -->
+    <section class="countdown-grid" id="countdownSection" aria-label="下一班起降倒數計時">
+      <div class="next-card next-arr" id="nextArrCard">
+        <div class="next-card-top">
+          <span class="next-label">下一班降落 NEXT ARRIVAL</span>
+          <span class="next-countdown" id="nextArrCountdown">--:--</span>
+        </div>
+        <div class="next-card-body" id="nextArrBody">
+          <p class="next-empty">正在讀取航班…</p>
+        </div>
+      </div>
+
+      <div class="next-card next-dep" id="nextDepCard">
+        <div class="next-card-top">
+          <span class="next-label">下一班起飛 NEXT DEPARTURE</span>
+          <span class="next-countdown" id="nextDepCountdown">--:--</span>
+        </div>
+        <div class="next-card-body" id="nextDepBody">
+          <p class="next-empty">正在讀取航班…</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第三區：外部即時雷達地圖 -->
+    <section class="radar-strip" aria-labelledby="radarHeading">
+      <div>
+        <h2 id="radarHeading">即時雷達地圖</h2>
+        <p class="radar-note">想確認空中飛機的實際位置，可開啟下列網站（已定位到松山機場）。</p>
+      </div>
+      <div class="radar-links">
+        <a href="https://www.flightradar24.com/25.07,121.55/12" target="_blank" rel="noopener noreferrer">Flightradar24</a>
+        <a href="https://globe.adsb.fi/?lat=25.07&amp;lon=121.55&amp;zoom=12" target="_blank" rel="noopener noreferrer">adsb.fi</a>
+        <a href="https://globe.adsbexchange.com/?lat=25.07&amp;lon=121.55&amp;zoom=12" target="_blank" rel="noopener noreferrer">ADS-B Exchange</a>
+      </div>
+    </section>
+
+    <!-- 第四區：松山機場航班起降時刻與方向表 -->
+    <section class="schedule-section" id="scheduleSection" aria-labelledby="scheduleHeading">
+      <div class="schedule-header">
+        <div>
+          <h2 id="scheduleHeading">今日航班起降時刻</h2>
+          <p class="schedule-sub" id="scheduleSourceNotice" role="status">正在讀取航班資料…</p>
+        </div>
+
+        <div class="schedule-stats" id="scheduleStats">
+          <span>剩餘降落 <strong id="statRemArr">0</strong> 班</span>
+          <span>剩餘起飛 <strong id="statRemDep">0</strong> 班</span>
+          <button type="button" class="btn-refresh" id="refreshFlightsBtn">更新航班</button>
+        </div>
+      </div>
+
+      <!-- 篩選與搜尋工具列 -->
+      <div class="filter-bar">
+        <div class="filter-tabs" role="group" aria-label="航班篩選">
+          <button type="button" class="filter-tab is-active" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" class="filter-tab" data-filter="ARR" aria-pressed="false">降落</button>
+          <button type="button" class="filter-tab" data-filter="DEP" aria-pressed="false">起飛</button>
+          <button type="button" class="filter-tab" data-filter="intl" aria-pressed="false">國際・兩岸</button>
+          <button type="button" class="filter-tab" data-filter="dom" aria-pressed="false">國內</button>
+        </div>
+
+        <div class="filter-tools">
+          <label class="toggle-past">
+            <input type="checkbox" id="showAllDayCheckbox">
+            <span>顯示已起降航班</span>
+          </label>
+          <input
+            type="search"
+            id="flightSearchInput"
+            class="search-input"
+            placeholder="搜尋航班、航點，例如羽田"
+            enterkeyhint="search"
+            aria-label="搜尋航班號、航空公司或航點"
+          >
+        </div>
+      </div>
+
+      <!-- 桌面為表格，平板與手機自動轉為卡片 -->
+      <div class="fids-board">
+        <div class="fids-thead" aria-hidden="true">
+          <div>時間</div>
+          <div>動作</div>
+          <div>航班</div>
+          <div>航點</div>
+          <div>狀態</div>
+          <div>起降方向（依目前跑道）</div>
+        </div>
+        <div class="fids-tbody" id="fidsTableBody" role="list">
+          <!-- 由 app.js 動態渲染 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 第五區：賞機點指南 -->
+    <section class="spots-section" id="spotsSection" aria-labelledby="spotsHeading">
+      <div class="spots-header">
+        <h2 id="spotsHeading">賞機點指南（<span id="spotsRwyLabel">RWY 10</span>）</h2>
+        <p class="spots-sub">跑道方向會影響各地點看到的畫面，以下依目前選擇的跑道說明。</p>
+      </div>
+      <div class="spots-grid" id="spotsGrid">
+        <!-- 由 app.js 依當前 10 或 28 跑道動態渲染 -->
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>航班資料：<a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener noreferrer">交通部 TDX 運輸資料流通服務</a>｜風向資料：<a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>
+      <p class="footer-note">跑道方向是依風向模式推估，實際使用跑道以塔台指示為準。搭機請以航空公司與機場公告為準。於濱江街賞機請注意來車，勿跨越圍籬。</p>
+    </div>
+  </footer>
+
+  <!-- 手機版底部導覽 -->
+  <nav class="bottom-nav" aria-label="頁面區塊">
+    <a href="#runwaySection">跑道</a>
+    <a href="#countdownSection">下一班</a>
+    <a href="#scheduleSection">時刻表</a>
+    <a href="#spotsSection">賞機點</a>
+  </nav>
+
+  <!-- 選配：交通部 TDX 官方即時航班 API 設定對話框 -->
+  <dialog class="modal-dialog" id="apiConfigDialog" aria-labelledby="dialogTitle">
+    <form method="dialog" class="modal-form" id="apiConfigForm">
+      <div class="modal-head">
+        <h2 id="dialogTitle">航班資料設定</h2>
+        <button type="button" class="btn-close" id="closeDialogBtn" aria-label="關閉視窗">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          不需設定即可使用。未填金鑰時採 TDX 訪客模式，每個網路 IP 每日最多讀取 20 次，因此約每 30 分鐘更新一次。
+        </p>
+        <p class="modal-desc">
+          填入免費申請的 <a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener noreferrer">TDX</a> 會員金鑰後，改為每 5 分鐘更新。金鑰只存在這個瀏覽器，並只會傳送至 TDX；請勿在公用電腦上儲存。
+        </p>
+        <div class="form-field">
+          <label for="tdxClientId">TDX Client ID</label>
+          <input type="text" id="tdxClientId" autocomplete="off" spellcheck="false" autocapitalize="off">
+        </div>
+        <div class="form-field">
+          <label for="tdxClientSecret">TDX Client Secret</label>
+          <input type="password" id="tdxClientSecret" autocomplete="off">
+        </div>
+        <p class="modal-feedback" id="tdxFeedbackText" role="alert" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="clearTdxBtn">清除金鑰</button>
+        <button type="submit" class="btn-primary" id="saveTdxBtn">測試並儲存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- iOS Safari 安裝教學對話框 -->
+  <dialog class="modal-dialog" id="iosInstallDialog" aria-labelledby="iosDialogTitle">
+    <div class="modal-form">
+      <div class="modal-head">
+        <h2 id="iosDialogTitle">將「松山看飛機」加入主畫面</h2>
+        <button type="button" class="btn-close" id="closeIosDialogBtn" aria-label="關閉視窗">✕</button>
+      </div>
+      <div class="modal-body">
+        <ol class="ios-steps">
+          <li>點擊 Safari 瀏覽器工具列的「<strong>分享</strong>」按鈕（方框向上箭頭圖示）。</li>
+          <li>向下滑動選單，點選「<strong>加入主畫面</strong>」。</li>
+          <li>點擊右上角「<strong>新增</strong>」，之後即可從主畫面全螢幕開啟，離線時也能查閱班表。</li>
+        </ol>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="./js/flights-data.js"></script>
+  <script src="./js/api-service.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#0D131A"/>
+  <!-- 跑道基底 -->
+  <rect x="44" y="216" width="424" height="80" rx="8" fill="#1C2836" stroke="#2F4258" stroke-width="3"/>
+  <!-- 跑道中心虛線 -->
+  <line x1="128" y1="256" x2="384" y2="256" stroke="#ECF2F8" stroke-width="6" stroke-dasharray="22 18" stroke-linecap="round"/>
+  <!-- 10 跑道頭斑馬線 -->
+  <g fill="#2DD4BF">
+    <rect x="58" y="226" width="24" height="8" rx="2"/>
+    <rect x="58" y="240" width="24" height="8" rx="2"/>
+    <rect x="58" y="264" width="24" height="8" rx="2"/>
+    <rect x="58" y="278" width="24" height="8" rx="2"/>
+  </g>
+  <!-- 28 跑道頭斑馬線 -->
+  <g fill="#F59E0B">
+    <rect x="430" y="226" width="24" height="8" rx="2"/>
+    <rect x="430" y="240" width="24" height="8" rx="2"/>
+    <rect x="430" y="264" width="24" height="8" rx="2"/>
+    <rect x="430" y="278" width="24" height="8" rx="2"/>
+  </g>
+  <!-- 飛機剪影（朝向東側 10 跑道方向） -->
+  <path d="M336 256c0-9-11-16-26-16h-58l-52-82h-22l28 82h-52l-18-26h-14l10 42-10 42h14l18-26h52l-28 82h22l52-82h58c15 0 26-7 26-16z" fill="#ECF2F8"/>
+  <!-- 雷達掃描圓弧 -->
+  <path d="M128 124 A 186 186 0 0 1 384 124" fill="none" stroke="#2DD4BF" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+  <path d="M168 398 A 164 164 0 0 0 344 398" fill="none" stroke="#F59E0B" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+</svg>
